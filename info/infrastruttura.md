@@ -18,6 +18,7 @@ GitHub, Supabase e Cloudflare usano tutti l'email battle4pen@gmail.com ("giocond
 - Login: Authentication → Email, "Confirm email" spento, password minima 6 caratteri.
 - Tabella `public.games`: id (uuid, default gen_random_uuid()), owner (text), participants (text[], default vuoto), status (text, default 'active'), state (jsonb), updated_at (timestamptz, default now()).
 - RLS attivo con 3 policy aperte a tutti (lettura, inserimento, aggiornamento), identiche al vecchio progetto. Nessuna policy di cancellazione: il gioco segna le partite come 'abandoned'.
+- Permessi di tabella: nei progetti Supabase nuovi le tabelle create via SQL NON sono accessibili dal sito finché non si concedono. Eseguito: `grant select, insert, update on public.games to anon, authenticated;` e `grant all on public.games to service_role;`. Senza, ogni richiesta a `games` dava errore 403. Vale anche per eventuali tabelle future.
 - Il gioco salva la partita su `games` solo dalla fase di combattimento in poi (non durante il draft).
 - Vecchio progetto (wexjvcchvximjixzoonx): intatto, con 42 partite; gli utenti non sono stati migrati.
 

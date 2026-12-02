@@ -1,0 +1,6 @@
+# File della repo che NON devono essere pubblicati sul sito
+wrangler.jsonc
+.assetsignore
+.gitignore
+readme.md
+info

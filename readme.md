@@ -1,32 +1,20 @@
-# Battle for Penumbra – Mappa & Catalogo Carte
+# Battle for Penumbra
 
-Sito statico completo con:
-- Mappa esagonale **esatta** (159 celle) secondo le specifiche tecniche
-- Catalogo carte versione 3.0
-- Tema scuro, interattivo (zoom, pan, hover)
+Gioco a turni nel browser su mappa esagonale (Partita Base PvE: 1 umano + 3 IA, con fase di Draft e combattimento).
 
-## Come metterlo online (100% gratis)
+## Com'è fatto
 
-### Opzione consigliata (StackBlitz → GitHub → Cloudflare Pages) 
+- Sito statico: HTML, CSS e JavaScript semplice, nessuna build.
+- `index.html` carica `css/style.css` e i file in `js/`:
+  - `config.js`: indirizzo e chiave pubblica di Supabase
+  - `auth.js`: login, registrazione, salvataggio partita
+  - `data.js`: mappa, carte, eventi
+  - `game.js`: motore di gioco
+  - `map.js`: disegno della mappa
+  - `app.js`: interfaccia e versione (`APP_VERSION`)
+- Backend: Supabase (login + una tabella `games` con lo stato della partita).
+- Pubblicazione: Cloudflare Pages collegato a questa repo, senza comando di build e con cartella di output nella radice.
 
-1. Vai su https://stackblitz.com
-2. Clicca **Open WebContainer** o crea nuovo progetto **Vanilla** / **HTML**
-3. Cancella i file di default
-4. Crea un file `index.html` e incolla tutto il contenuto di questo file
-5. Il sito funziona subito nella preview
-6. Clicca su **Connect repository** / **Export to GitHub** e crea un nuovo repository
-7. Vai su https://dash.cloudflare.com → **Workers & Pages** → **Create** → **Pages** → **Connect to Git**
-8. Seleziona il repository e fai deploy (lascia le impostazioni di default)
-9. Ottieni un link tipo `tuoprogetto.pages.dev`
+## Documentazione
 
-### Alternativa velocissima (solo GitHub Pages)
-1. Crea un repository su GitHub
-2. Carica il file `index.html` nella root
-3. Vai in **Settings → Pages** → Source: Deploy from branch → main → / (root)
-4. Dopo 1 minuto il sito sarà su `https://tuousername.github.io/nome-repo`
-
-## Controlli effettuati
-- Esattamente 70 montagne + 84 pianure + 4 templi + 1 altare = **159 celle**
-- Coordinate e formule pointy-top rispettate
-- Colori secondo specifica
-- Etichette Templi A/B/C/D presenti
+Vedi la cartella `info/`. In particolare `info/infrastruttura.md` descrive account, database e configurazione attuali.

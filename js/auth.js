@@ -56,6 +56,14 @@ function setSession(user) {
 }
 function clearSession() { localStorage.removeItem(SESSION_KEY); }
 
+function friendlyAuthError(err) {
+  const msg = String((err && err.message) || err || "");
+  if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg)) {
+    return "Server non raggiungibile. Controlla la connessione e riprova tra qualche istante.";
+  }
+  return msg || "Errore sconosciuto.";
+}
+
 async function register(username, password) {
   username = String(username || "").trim().toLowerCase();
   const minP = _cfg().MIN_PASSWORD_LEN || 4;
@@ -65,8 +73,10 @@ async function register(username, password) {
 
   const sb = getSupabase();
   if (sb) {
-    const { data, error } = await sb.auth.signUp({ email, password });
-    if (error) return { ok: false, error: error.message };
+    let res;
+    try { res = await sb.auth.signUp({ email, password }); }
+    catch (e) { return { ok: false, error: friendlyAuthError(e) }; }
+    if (res.error) return { ok: false, error: friendlyAuthError(res.error) };
     setSession({ username, email, backend: "supabase", createdAt: Date.now() });
     return { ok: true, user: { username, email }, backend: "supabase" };
   }
@@ -84,8 +94,10 @@ async function login(username, password) {
   const email = usernameToEmail(username);
   const sb = getSupabase();
   if (sb) {
-    const { data, error } = await sb.auth.signInWithPassword({ email, password });
-    if (error) return { ok: false, error: error.message };
+    let res;
+    try { res = await sb.auth.signInWithPassword({ email, password }); }
+    catch (e) { return { ok: false, error: friendlyAuthError(e) }; }
+    if (res.error) return { ok: false, error: friendlyAuthError(res.error) };
     setSession({ username, email, backend: "supabase", createdAt: Date.now() });
     return { ok: true, user: { username, email }, backend: "supabase" };
   }
@@ -113,6 +125,13 @@ function localSaveKey() {
   return SAVE_CLOUD_PREFIX + ((s && s.username) || "guest");
 }
 
+// Salvataggio cloud alleggerito: ricorda la riga della partita (niente piu'
+// download di tutte le partite attive) e non lancia salvataggi in parallelo.
+let _cloudRowId = null;      // id riga su Supabase della partita corrente
+let _cloudRowGameId = null;  // gameId a cui si riferisce _cloudRowId
+let _cloudSaving = false;
+let _cloudPending = null;
+
 async function cloudSaveGame(saveData) {
   const session = getSession();
   if (!session) return { ok: false, error: "Non loggato" };
@@ -128,6 +147,29 @@ async function cloudSaveGame(saveData) {
   const sb = getSupabase();
   if (!sb) return { ok: true, backend: "local" };
 
+  // Se un salvataggio e' in corso, tieni solo l'ultimo stato e salvalo dopo
+  if (_cloudSaving) {
+    _cloudPending = payload;
+    return { ok: true, backend: "supabase", queued: true };
+  }
+  _cloudSaving = true;
+  let result;
+  try {
+    result = await _cloudSaveOnce(sb, session, payload);
+    while (_cloudPending) {
+      const next = _cloudPending;
+      _cloudPending = null;
+      result = await _cloudSaveOnce(sb, session, next);
+    }
+  } catch (e) {
+    result = { ok: false, error: friendlyAuthError(e), backend: "supabase" };
+  } finally {
+    _cloudSaving = false;
+  }
+  return result;
+}
+
+async function _cloudSaveOnce(sb, session, payload) {
   const row = {
     owner: payload.owner || session.username,
     participants: payload.participants || [session.username],
@@ -135,24 +177,39 @@ async function cloudSaveGame(saveData) {
     state: payload,
     updated_at: new Date().toISOString()
   };
-  // Stato OGGETTIVO della partita: upsert per gameId nello state
-  const gid = payload.gameId;
-  let existing = null;
+  const gid = payload.gameId || null;
+
+  // 1) riga gia' nota: aggiorna direttamente
+  if (_cloudRowId && _cloudRowGameId === gid) {
+    const { error } = await sb.from("games").update(row).eq("id", _cloudRowId);
+    if (!error) return { ok: true, backend: "supabase" };
+    _cloudRowId = null; // riga non valida: ricerca di nuovo qui sotto
+  }
+
+  // 2) cerca la riga di questa partita (solo l'id, non tutto lo stato)
+  let existingId = null;
   if (gid) {
-    const res = await sb.from("games").select("id, state").eq("status", "active");
-    if (res.data) existing = res.data.find(r => r.state && r.state.gameId === gid);
+    const r1 = await sb.from("games").select("id")
+      .eq("owner", session.username).eq("status", "active")
+      .eq("state->>gameId", gid).limit(1);
+    if (!r1.error && r1.data && r1.data.length) existingId = r1.data[0].id;
   }
-  if (!existing) {
-    const res2 = await sb.from("games").select("id").eq("owner", session.username).eq("status", "active").limit(1);
-    if (res2.data && res2.data.length) existing = res2.data[0];
+  if (!existingId) {
+    const r2 = await sb.from("games").select("id")
+      .eq("owner", session.username).eq("status", "active").limit(1);
+    if (!r2.error && r2.data && r2.data.length) existingId = r2.data[0].id;
   }
-  if (existing && existing.id) {
-    const { error } = await sb.from("games").update(row).eq("id", existing.id);
-    if (error) return { ok: false, error: error.message, backend: "supabase" };
-  } else {
-    const { error } = await sb.from("games").insert(row);
-    if (error) return { ok: false, error: error.message, backend: "supabase" };
+
+  if (existingId) {
+    const { error } = await sb.from("games").update(row).eq("id", existingId);
+    if (error) return { ok: false, error: friendlyAuthError(error), backend: "supabase" };
+    _cloudRowId = existingId; _cloudRowGameId = gid;
+    return { ok: true, backend: "supabase" };
   }
+
+  const ins = await sb.from("games").insert(row).select("id").single();
+  if (ins.error) return { ok: false, error: friendlyAuthError(ins.error), backend: "supabase" };
+  _cloudRowId = ins.data && ins.data.id; _cloudRowGameId = gid;
   return { ok: true, backend: "supabase" };
 }
 
@@ -181,6 +238,7 @@ async function cloudAbandonGame() {
   localStorage.removeItem(localSaveKey());
   const sb = getSupabase();
   if (!sb) return;
+  _cloudRowId = null; _cloudRowGameId = null;
   await sb.from("games").update({ status: "abandoned" }).eq("owner", session.username).eq("status", "active");
 }
 
